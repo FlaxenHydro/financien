@@ -507,7 +507,8 @@ function normalize(d) {
   d.settings.payer = Object.assign({ share: 50, accounts: {} }, obj(d.settings.payer, {})); d.settings.payer.accounts = obj(d.settings.payer.accounts, {});
   d.settings.tax = Object.assign({ gifts: [], care: [] }, obj(d.settings.tax, {}));
   d.settings.fi = Object.assign({ rate: 4, ret: 5, infl: 2, spend: null, save: null, pension: false }, obj(d.settings.fi, {}));
-  d.settings.buffer = Object.assign({ accounts: [] }, obj(d.settings.buffer, {}));
+  d.settings.buffer = Object.assign({ accounts: [], mode: 'cats', cats: null, manual: 0 }, obj(d.settings.buffer, {}));
+  if (!['cats', 'rec', 'auto', 'manual'].includes(d.settings.buffer.mode)) d.settings.buffer.mode = 'cats';
   ['history', 'goals', 'pots', 'scenarios', 'contracts', 'documents', 'settlements'].forEach(k => { d[k] = (Array.isArray(d[k]) ? d[k] : []).filter(x => x && typeof x === 'object' && x.id); });
   d.history = d.history.filter(x => typeof x.at === 'string');
   d.pots.forEach(x => { x.cats = Array.isArray(x.cats) ? x.cats : []; x.perMonth = Math.abs(+x.perMonth) || 0; if (!/^\d{4}-\d{2}$/.test(x.start)) x.start = ym(now.getFullYear(), now.getMonth() + 1); });
@@ -4688,14 +4689,44 @@ function goalsCard() {
           h('span', {}, h('button', { class: 'btn small ghost', onclick: () => editGoal(g) }, 'Bewerken'), h('button', { class: 'btn small ghost danger', onclick: async () => { if (await ask('Spaardoel verwijderen?', g.name, 'Verwijderen', 'Annuleren', true)) { db.goals = db.goals.filter(x => x !== g); commit('Spaardoel verwijderd.'); } } }, '✕'))));
     })) : h('p', { class: 'muted small', style: 'margin:0' }, 'Nog geen spaardoelen. Koppel een doel aan een spaarrekening, dan loopt de voortgang vanzelf mee met de standen.'));
 }
+// vaste lasten per maand, met de opbouw; de bron is instelbaar
+const BUF_MODES = [['cats', 'Per categorie'], ['rec', 'Vaste posten'], ['auto', 'Herkende terugkerende betalingen'], ['manual', 'Zelf invullen']];
+const bufDefaultCats = () => db.settings.categories.Uitgave.filter(c => /wonen|hypothe|huur|energie|water|verzeker|abonnement|telecom|belasting|gemeente|zorgverzeker/i.test(c));
+function bufferFixed() {
+  const B = db.settings.buffer, mode = B.mode || 'cats', items = [];
+  if (mode === 'cats') {
+    const cats = Array.isArray(B.cats) ? B.cats : bufDefaultCats();
+    const ms = monthsRange(addM(curYM, -12), addM(curYM, -1)).filter(mm => db.transactions.some(t => t.date.startsWith(mm)));
+    cats.forEach(c => { const tot = db.transactions.filter(t => t.type === 'Uitgave' && t.category === c && ms.includes(t.date.slice(0, 7))).reduce((s, t) => s + t.amount, 0);
+      items.push([c, ms.length ? tot / ms.length : 0, `gemiddeld over ${ms.length} maand${ms.length === 1 ? '' : 'en'}`]); });
+  } else if (mode === 'rec') {
+    db.recurring.filter(r => r.active && r.type === 'Uitgave' && (!r.lastMonth || r.lastMonth >= curYM)).forEach(r => items.push([r.description || r.category, r.amount / (FREQ[r.frequency] || 1), `${r.category} · ${r.frequency.toLowerCase()} ${eur(r.amount)}`]));
+  } else if (mode === 'auto') {
+    findRecurring(curYM).filter(r => r.active).forEach(r => items.push([r.name, r.perYear / 12, `${r.cat} · ${r.g === 1 ? 'maandelijks' : r.g === 3 ? 'per kwartaal' : `elke ${r.g} maanden`} ${eur(r.last)}`]));
+  } else items.push(['Zelf ingevuld', +B.manual || 0, '']);
+  items.sort((a, b) => b[1] - a[1]);
+  return { mode, items, total: items.reduce((s, x) => s + x[1], 0) };
+}
 function bufferCard() {
   const B = db.settings.buffer, accs = db.wealth.accounts.filter(a => a.active !== false), ids = B.accounts && B.accounts.length ? B.accounts : accs.filter(a => /spaar|bank|betaal/i.test(a.kind || '')).map(a => a.id);
-  const liq = accVal(ids), fixed = fixedMonthly(), avg = avgMonthly(), mf = fixed ? liq / fixed : 0, ma = avg ? liq / avg : 0;
+  const F = bufferFixed(), liq = accVal(ids), fixed = F.total, avg = avgMonthly(), mf = fixed ? liq / fixed : 0, ma = avg ? liq / avg : 0;
   const bar = (v, lab) => h('div', { class: 'bufrow' }, h('span', { class: 'small' }, lab), h('div', { class: 'buf' }, h('i', { style: `width:${Math.min(100, v / 12 * 100)}%;background:${v < 3 ? 'var(--out)' : v < 6 ? 'var(--warn)' : 'var(--in)'}` }), h('s', { style: 'left:25%' }), h('s', { style: 'left:50%' })), h('b', {}, v ? v.toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' mnd' : '—'));
+  const cats = Array.isArray(B.cats) ? B.cats : bufDefaultCats();
+  const how = {
+    cats: h('div', {}, h('p', { class: 'small muted', style: 'margin:6px 0' }, 'Vink de categorieën aan die voor jullie vaste lasten zijn. Per categorie telt het gemiddelde van de afgelopen 12 maanden, dus ook wat via de bank-import binnenkomt.'),
+      h('div', { class: 'catpick' }, db.settings.categories.Uitgave.map(c => h('label', {}, h('input', { type: 'checkbox', checked: cats.includes(c), onchange: e => { B.cats = e.target.checked ? [...cats, c] : cats.filter(x => x !== c); commit(); } }), c)))),
+    rec: h('p', { class: 'small muted', style: 'margin:6px 0' }, 'Alle actieve uitgaven uit Huishoudboekje → Vaste posten, omgerekend naar per maand (een jaarbetaling telt voor 1/12). Wat geen vaste post is, telt niet mee.'),
+    auto: h('p', { class: 'small muted', style: 'margin:6px 0' }, 'Betalingen die de app zelf herkent omdat ze (bijna) elke maand of elk kwartaal met een vrijwel vast bedrag terugkomen, ook als het geen vaste post is. Boodschappen en tanken vallen eruit.'),
+    manual: h('div', { class: 'row', style: 'align-items:center;gap:6px;margin:6px 0' }, h('span', { class: 'small' }, 'Vaste lasten per maand: €'), h('input', { type: 'text', inputmode: 'decimal', class: 'amt-in', value: B.manual ? String(B.manual).replace('.', ',') : '', onchange: e => { B.manual = parseAmount(e.target.value) || 0; commit(); } })) }[F.mode];
   return h('div', { class: 'card', 'data-chart': 'w-buffer' }, cardHead('Buffer'),
     h('p', { class: 'small', style: 'margin-top:-4px' }, `Direct beschikbaar spaargeld: `, h('b', {}, eur(liq)), ` · vaste lasten ${eur(fixed)} p/m · gemiddelde uitgaven ${eur(avg)} p/m`),
     bar(mf, 'Alleen vaste lasten'), bar(ma, 'Alle uitgaven'),
     h('p', { class: 'small muted' }, 'Een veelgebruikte vuistregel is 3 tot 6 maanden aan vaste lasten als buffer (streepjes op 3 en 6 maanden). Het Nibud heeft een rekenhulp die rekening houdt met jullie situatie.'),
+    h('details', { open: !!ui.bufOpen, ontoggle: e => { ui.bufOpen = e.target.open; } }, h('summary', {}, `Wat zijn de vaste lasten? (${eur(fixed)} p/m)`),
+      h('div', { class: 'seg', style: 'margin-top:8px;flex-wrap:wrap' }, BUF_MODES.map(([k, l]) => h('button', { class: F.mode === k ? 'on' : '', onclick: () => { B.mode = k; ui.bufOpen = true; commit(`Vaste lasten voor de buffer: ${l.toLowerCase()}.`); } }, l))),
+      how,
+      F.items.length && F.mode !== 'manual' ? h('div', { class: 'tablewrap', style: 'margin-top:8px' }, h('table', {}, h('tbody', {}, F.items.map(([n, v, note]) => h('tr', {}, h('td', {}, n, note ? h('div', { class: 'small muted' }, note) : null), h('td', { class: 'num' }, eur(v)))),
+        h('tr', {}, h('th', {}, 'Samen per maand'), h('th', { class: 'num' }, eur(fixed)))))) : F.mode !== 'manual' ? h('p', { class: 'muted small' }, 'Nog niets om mee te tellen.') : null),
     accs.length ? h('details', {}, h('summary', {}, 'Welke rekeningen tellen mee?'), h('div', { class: 'catpick', style: 'margin-top:6px' }, accs.map(a => h('label', {}, h('input', { type: 'checkbox', checked: ids.includes(a.id), onchange: e => {
       const s = new Set(ids); e.target.checked ? s.add(a.id) : s.delete(a.id); B.accounts = [...s]; commit(); } }), `${a.name} (${eur(wBalanceAt(a.id, today()))})`)))) : null);
 }
