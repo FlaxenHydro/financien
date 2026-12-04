@@ -290,6 +290,16 @@ tr.offrow .sw{opacity:.35}
 .chip{font-size:11px;font-weight:600;padding:1px 6px;border-radius:99px;background:var(--soft);color:var(--muted);white-space:nowrap}
 .warn{color:var(--warn);font-size:13px}
 .banktext{font-size:12px;color:var(--muted);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.labpick{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-width:520px}
+.labchip{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:99px;padding:2px 9px;font-size:12px;cursor:pointer}
+.labchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+details.msel{position:relative}
+details.msel>summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 28px 6px 10px;background:var(--panel);min-width:140px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+details.msel>summary::-webkit-details-marker{display:none}
+details.msel>summary::after{content:'▾';position:absolute;right:10px;color:var(--muted)}
+.mselbox{position:absolute;z-index:40;top:calc(100% + 4px);left:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0002;padding:8px 10px;min-width:220px;max-height:320px;overflow:auto}
+.mselbox label{display:flex;gap:6px;align-items:center;padding:3px 0;font-weight:400;font-size:14px;white-space:nowrap;cursor:pointer}
+.bankorig{border:1px dashed var(--line);border-radius:8px;padding:6px 10px;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
 td input[type=text]{width:100%;min-width:140px;max-width:280px}
 .date-in{width:140px}
 td input.amt-in{width:110px;min-width:0}
@@ -339,7 +349,7 @@ const now = new Date();
 const curYM = ym(now.getFullYear(), now.getMonth() + 1);
 const ui = {
   tab: 'overzicht', from: now.getFullYear() + '-01', to: curYM, avgN: 3, catType: 'Uitgave',
-  ctlMonth: curYM, decisions: {}, f: { month: '', type: '', cat: '', q: '', acc: '', label: '', bon: '' }, ovAcc: '', ovLabel: '',
+  ctlMonth: curYM, decisions: {}, f: { month: '', type: '', cat: '', q: '', acc: '', labels: [], labMode: 'any', bon: '' }, ovAcc: '', ovLabels: [], ovLabMode: 'any', ovLabel: '',
   txType: 'Uitgave', editTx: null, editRec: null, lastDate: null,
   sel: new Set(), isel: new Set(), imp: null, catPanel: false,
   section: 'hb', hTab: 'overzicht', hPart: null, hYear: null, hEdit: null, hFrom: null, hTo: null, hMarkers: true, wTab: 'overzicht', wFrom: null, wTo: null, wBy: 'categorie', wDate: null, wInput: {}, wEditAcc: null, wHistAcc: null,
@@ -420,7 +430,7 @@ const useLab = () => !!(db && db.settings.features.labels);
 function parseLabels(str) { return [...new Set(String(str || '').split(',').map(x => x.trim()).filter(Boolean))]; }
 function allLabels() { return [...new Set([...db.transactions, ...db.recurring].flatMap(t => t.labels || []))].sort((a, b) => a.localeCompare(b, 'nl')); }
 function ovMatch(t) { return !ui.hidden.has(t.type + '::' + t.category) && ovBase(t); }
-function ovBase(t) { return (!useAcc() || !ui.ovAcc || (t.rekening || '') === (ui.ovAcc === '(geen)' ? '' : ui.ovAcc)) && (!useLab() || !ui.ovLabel || (t.labels || []).includes(ui.ovLabel)); }
+function ovBase(t) { return (!useAcc() || !ui.ovAcc || (t.rekening || '') === (ui.ovAcc === '(geen)' ? '' : ui.ovAcc)) && (!useLab() || labMatch(t, ui.ovLabels, ui.ovLabMode)); }
 function accSelect(val, attrs, emptyLabel) {
   const list = db.settings.accounts.slice(); if (val && !list.includes(val)) list.push(val);
   return h('select', attrs || {}, h('option', { value: '' }, emptyLabel || '— geen —'), list.map(a => h('option', { value: a, selected: a === val }, a)));
@@ -1166,8 +1176,7 @@ function renderOverview(m) {
       [1, 2, 3, 4, 6, 12].map(k => h('option', { value: k, selected: k === ui.avgN }, k + (k === 1 ? ' maand' : ' maanden'))))),
     useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), h('select', { onchange: e => { ui.ovAcc = e.target.value; render(); } },
       h('option', { value: '' }, 'Alle rekeningen'), db.settings.accounts.map(a => h('option', { value: a, selected: ui.ovAcc === a }, a)), h('option', { value: '(geen)', selected: ui.ovAcc === '(geen)' }, '(zonder rekening)'))) : null,
-    useLab() ? h('div', { class: 'field' }, h('label', {}, 'Label'), h('select', { onchange: e => { ui.ovLabel = e.target.value; render(); } },
-      h('option', { value: '' }, 'Alle'), allLabels().map(l => h('option', { value: l, selected: ui.ovLabel === l }, l)))) : null,
+    useLab() ? labelFilter(ui, 'ovLabels', 'ovLabMode', () => render(), 'ov') : null,
     h('div', { class: 'field', style: 'margin-left:auto' }, h('label', {}, '\u00a0'), h('button', { class: 'btn', title: 'Samenvatting van een heel jaar, om af te drukken of als PDF te bewaren', onclick: askYearReport }, 'Jaaroverzicht…')))));
   if (ui.hidden.size) m.append(h('div', { class: 'banner' }, `${ui.hidden.size} categorie${ui.hidden.size > 1 ? 'ën' : ''} verborgen (${[...ui.hidden].map(k => k.split('::')[1]).join(', ')}). Ze tellen nergens in dit overzicht mee. Aan- en uitzetten doe je met de vakjes bij "Verdeling". `,
     h('button', { class: 'btn small', onclick: () => { ui.hidden.clear(); saveHidden(); render(); } }, 'Alles weer tonen')));
@@ -1963,7 +1972,7 @@ function renderTx(m) {
       h('div', { class: 'field' }, h('label', {}, 'Bedrag (€)'), fAmt),
       h('div', { class: 'row', style: 'flex-wrap:nowrap' },
         useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), fAcc) : null,
-        useLab() ? h('div', { class: 'field' }, h('label', {}, 'Labels (komma ertussen)'), fLab, h('datalist', { id: 'labelList' }, allLabels().map(l => h('option', { value: l })))) : null),
+        useLab() ? h('div', { class: 'field' }, h('label', {}, 'Labels (komma ertussen)'), fLab, h('datalist', { id: 'labelList' }, allLabels().map(l => h('option', { value: l }))), labelPicker(fLab)) : null),
       attField,
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: submit }, editing ? 'Wijziging opslaan' : '+ Toevoegen'),
@@ -1984,14 +1993,14 @@ function renderTx(m) {
       h('div', { class: 'field' }, h('label', {}, 'Type'), h('select', { onchange: e => { f.type = e.target.value; drawList(); } }, [['', 'Alles'], ['Uitgave', 'Uitgaven'], ['Inkomst', 'Inkomsten']].map(([v, l]) => h('option', { value: v, selected: f.type === v }, l)))),
       h('div', { class: 'field' }, h('label', {}, 'Categorie'), h('select', { onchange: e => { f.cat = e.target.value; drawList(); } }, h('option', { value: '' }, 'Alle'), allCats.map(c => h('option', { value: c, selected: f.cat === c }, c)))),
       useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), h('select', { onchange: e => { f.acc = e.target.value; drawList(); } }, h('option', { value: '' }, 'Alle'), db.settings.accounts.map(a => h('option', { value: a, selected: f.acc === a }, a)), h('option', { value: '(geen)', selected: f.acc === '(geen)' }, '(zonder rekening)'))) : null,
-      useLab() ? h('div', { class: 'field' }, h('label', {}, 'Label'), h('select', { onchange: e => { f.label = e.target.value; drawList(); } }, h('option', { value: '' }, 'Alle'), h('option', { value: '(geen)', selected: f.label === '(geen)' }, '(zonder label)'), allLabels().map(l => h('option', { value: l, selected: f.label === l }, l)))) : null,
+      useLab() ? labelFilter(f, 'labels', 'labMode', () => drawList(), 'tx') : null,
       useRec() ? h('div', { class: 'field' }, h('label', {}, 'Bon'), h('select', { onchange: e => { f.bon = e.target.value; drawList(); } }, [['', 'Alles'], ['met', 'Met bon'], ['zonder', 'Zonder bon']].map(([v, l]) => h('option', { value: v, selected: f.bon === v }, l)))) : null,
       h('div', { class: 'field' }, h('label', {}, 'Zoeken'), q)),
     listBox));
   function drawList() {
     const qq = f.q.trim().toLowerCase();
     const list = db.transactions.filter(t => (!f.month || t.date.startsWith(f.month)) && (!f.type || t.type === f.type) && (!f.cat || t.category === f.cat) &&
-      (!useAcc() || !f.acc || (t.rekening || '') === (f.acc === '(geen)' ? '' : f.acc)) && (!useLab() || !f.label || (f.label === '(geen)' ? !(t.labels || []).length : (t.labels || []).includes(f.label))) &&
+      (!useAcc() || !f.acc || (t.rekening || '') === (f.acc === '(geen)' ? '' : f.acc)) && (!useLab() || labMatch(t, f.labels, f.labMode)) &&
       (!useRec() || !f.bon || (f.bon === 'met') === !!(t.attachments || []).length) &&
       (!qq || (t.description + ' ' + (t.counterparty || '') + ' ' + (t.bankText || '') + ' ' + (t.note || '')).toLowerCase().includes(qq) || t.category.toLowerCase().includes(qq) || eur(t.amount).includes(qq)))
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
@@ -2013,7 +2022,7 @@ function renderTx(m) {
       useLab() ? h('button', { class: 'btn small', onclick: async () => {
         const inp = h('input', { type: 'text', list: 'labelList2', style: 'width:100%' });
         const rm = h('input', { type: 'checkbox' });
-        if (!(await ask(`Labels van ${selTx.length} transacties`, h('div', {}, h('p', {}, 'Label(s), met komma ertussen:'), inp, h('datalist', { id: 'labelList2' }, allLabels().map(l => h('option', { value: l }))),
+        if (!(await ask(`Labels van ${selTx.length} transacties`, h('div', {}, h('p', {}, 'Label(s), met komma ertussen, of klik ze aan:'), inp, h('datalist', { id: 'labelList2' }, allLabels().map(l => h('option', { value: l }))), labelPicker(inp),
           h('p', {}, h('label', {}, rm, ' Deze labels juist verwijderen'))), 'Toepassen'))) return;
         const ls = parseLabels(inp.value); if (!ls.length) return;
         selTx.forEach(t => { t.labels = rm.checked ? (t.labels || []).filter(x => !ls.includes(x)) : [...new Set([...(t.labels || []), ...ls])]; });
@@ -2096,7 +2105,7 @@ async function hydrateAtts() {
   return Object.values(db.attachments || {}).filter(a => !a.data).length;
 }
 function cleanupAtts() {
-  const used = new Set([...db.transactions.flatMap(t => t.attachments || []), ...(db.documents || []).map(d => d.attId)]);
+  const used = new Set([...db.transactions.flatMap(t => t.attachments || []), ...(db.documents || []).map(d => d.attId), ...(db.inbox || []).flatMap(r => r.attachments || [])]);
   for (const id of Object.keys(db.attachments)) if (!used.has(id)) { delete db.attachments[id]; idbHave.delete(id); idbDel(id).catch(() => {}); }
 }
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB';
@@ -2363,6 +2372,9 @@ function processInbox(rows) {
     const mo = row.date.slice(0, 7);
     const t = { id: uid('t'), date: row.date, type: row.type, category: row.category, description: row.description || row.counterparty, amount: row.amount,
       source: rec && !logFor(rec.id, mo) ? 'Vast ' + rec.id : 'Bank-import', counterparty: row.counterparty, bankText: row.bankText, importKey: row.key, rekening: row.rekening || (rec && rec.rekening) || '', labels: rec && rec.labels ? rec.labels.slice() : [] };
+    if ((row.labels || []).length) t.labels = [...new Set([...t.labels, ...row.labels])];
+    if (row.note) t.note = row.note; if (row.paidBy !== undefined) t.paidBy = row.paidBy; if (row.share != null) t.share = row.share;
+    if ((row.attachments || []).length) t.attachments = row.attachments.slice();
     db.transactions.push(t);
     if (rec && !logFor(rec.id, mo)) db.log.push({ recurringId: rec.id, month: mo, status: 'Bevestigd', amount: row.amount, processedAt: new Date().toISOString(), transactionId: t.id, description: rec.description });
     db.inbox = db.inbox.filter(x => x !== row); ui.isel.delete(row.id); done++;
@@ -2371,7 +2383,7 @@ function processInbox(rows) {
 }
 function rejectInbox(rows) {
   rows.forEach(row => { db.importSeen.push(row.key); ui.isel.delete(row.id); });
-  const del = new Set(rows); db.inbox = db.inbox.filter(x => !del.has(x));
+  const del = new Set(rows); db.inbox = db.inbox.filter(x => !del.has(x)); cleanupAtts();
   commit(`${rows.length} afgewezen. Ze worden bij een volgende import niet opnieuw klaargezet.`);
 }
 function renderImport(m) {
@@ -2435,7 +2447,7 @@ function renderInbox(m) {
             commit(k ? `Omschrijving ook aangepast bij ${k} andere regel(s) van ${row.counterparty}.` : null);
           } }),
           row.descSrc && row.descSrc !== 'handmatig' ? h('button', { class: 'chip chipbtn', title: 'Klik om te kiezen tussen de voorgestelde en de oorspronkelijke omschrijving', onclick: () => chooseDesc(row) }, row.descSrc + ' ▾') : null),
-        h('div', { class: 'banktext', title: row.counterparty + ' · ' + row.bankText }, row.counterparty !== row.description ? row.counterparty + ' · ' : '', row.bankText)),
+        h('div', { class: 'banktext', title: row.counterparty + ' · ' + row.bankText }, row.counterparty !== row.description ? row.counterparty + ' · ' : '', row.bankText), inboxExtras(row)),
       h('td', {}, h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap;align-items:center' }, cat,
         row.catSrc && row.catSrc !== 'handmatig' ? h('span', { class: 'chip', title: 'Voorgesteld op basis van: ' + row.catSrc }, row.catSrc) : null,
         row.category && row.counterparty && (row.catSrc !== 'regel' || row.descSrc === 'handmatig') ?
@@ -2459,6 +2471,7 @@ function renderInbox(m) {
       h('td', { class: 'num ' + (row.type === 'Inkomst' ? 'pos' : 'neg') }, h('span', {}, row.type === 'Inkomst' ? '+ ' : '− '),
         h('input', { type: 'text', inputmode: 'decimal', class: 'amt-in', style: 'text-align:right', value: row.amount.toFixed(2).replace('.', ','), onchange: e => { const v = parseAmount(e.target.value); if (v == null) { toast('Ongeldig bedrag.'); render(); return; } row.amount = v; commit(); } })),
       h('td', { class: 'acts' },
+        h('button', { class: 'btn small ghost', title: 'Meer gegevens: labels, notitie, bon, rekening…', onclick: () => openInboxDialog(row) }, '✎'),
         h('button', { class: 'btn small', disabled: !row.category, title: row.category ? 'Verwerken' : 'Kies eerst een categorie', onclick: () => processInbox([row]) }, '✓'),
         h('button', { class: 'btn small danger', title: 'Afwijzen', onclick: () => rejectInbox([row]) }, '✕'))));
   }
@@ -2472,6 +2485,7 @@ function renderInbox(m) {
     h('p', { class: 'small muted', style: 'margin-top:0' }, 'Regels met "Lijkt dubbel" worden niet automatisch meeverwerkt: controleer ze en wijs ze af als ze al geboekt zijn. Wat je hier verwerkt komt in Transacties; gekoppelde vaste posten worden in Maandcontrole meteen bevestigd.'),
     sel.length ? h('div', { class: 'bulkbar' }, h('b', {}, `${sel.length} geselecteerd`),
       bulkCatSelect((type, c) => { const hit = sel.filter(r => r.type === type); hit.forEach(r => { r.category = c; r.catSrc = 'handmatig'; }); commit(`${hit.length} naar "${c}"` + (sel.length - hit.length ? `, ${sel.length - hit.length} overgeslagen (ander type).` : '.')); }),
+      useLab() ? h('button', { class: 'btn small', onclick: () => bulkLabelsInbox(sel) }, 'Labels…') : null,
       h('button', { class: 'btn small', onclick: () => processInbox(sel) }, '✓ Verwerk selectie'),
       h('button', { class: 'btn small danger', onclick: () => rejectInbox(sel) }, '✕ Wijs selectie af'),
       h('button', { class: 'btn small ghost', onclick: () => { ui.isel.clear(); render(); } }, 'Selectie opheffen')) : null,
@@ -2624,7 +2638,7 @@ function renderRec(m) {
         h('div', { class: 'field' }, h('label', {}, 'Eerste maand'), fFirst),
         h('div', { class: 'field' }, h('label', {}, 'Laatste maand (optioneel)'), fLast),
         useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), fRAcc) : null,
-        useLab() ? h('div', { class: 'field' }, h('label', {}, 'Labels (komma ertussen)'), fRLab, h('datalist', { id: 'recLabelList' }, allLabels().map(l => h('option', { value: l })))) : null),
+        useLab() ? h('div', { class: 'field' }, h('label', {}, 'Labels (komma ertussen)'), fRLab, h('datalist', { id: 'recLabelList' }, allLabels().map(l => h('option', { value: l }))), labelPicker(fRLab)) : null),
       useLab() ? h('p', { class: 'small muted' }, 'Labels en rekening gaan mee naar elke boeking van deze vaste post.') : null,
       h('p', { class: 'small muted' }, "Bij 'Per kwartaal' e.d. telt het ritme vanaf de eerste maand. Valt de dag na het einde van de maand, dan wordt het de laatste dag."),
       h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: save }, 'Opslaan'), h('button', { class: 'btn', onclick: () => { ui.editRec = null; render(); } }, 'Annuleren'))));
@@ -3650,13 +3664,16 @@ function renderSettings(m) {
     inp.addEventListener('change', () => {
       const nv = inp.value.trim(); if (!nv || nv === l) { inp.value = l; return; }
       [...db.transactions, ...db.recurring].forEach(t => { if ((t.labels || []).includes(l)) t.labels = [...new Set(t.labels.map(x => x === l ? nv : x))]; });
-      if (ui.ovLabel === l) ui.ovLabel = nv; if (ui.f.label === l) ui.f.label = nv; commit(`Label hernoemd naar "${nv}".`);
+      ui.ovLabels = (ui.ovLabels || []).map(x => x === l ? nv : x); ui.f.labels = (ui.f.labels || []).map(x => x === l ? nv : x);
+      db.inbox.forEach(r => { if ((r.labels || []).includes(l)) r.labels = [...new Set(r.labels.map(x => x === l ? nv : x))]; });
+      commit(`Label hernoemd naar "${nv}".`);
     });
     const used = [...db.transactions, ...db.recurring].filter(t => (t.labels || []).includes(l)).length;
     labBox.append(h('div', { class: 'item' }, inp, h('span', { class: 'small muted', style: 'white-space:nowrap' }, used + '×'),
       h('button', { class: 'btn small ghost danger', onclick: async () => {
         if (!(await ask('Label verwijderen?', `"${l}" wordt bij ${used} transacties weggehaald.`, 'Verwijderen', 'Annuleren', true))) return;
-        [...db.transactions, ...db.recurring].forEach(t => { t.labels = (t.labels || []).filter(x => x !== l); }); if (ui.ovLabel === l) ui.ovLabel = ''; commit('Label verwijderd.');
+        [...db.transactions, ...db.recurring].forEach(t => { t.labels = (t.labels || []).filter(x => x !== l); }); db.inbox.forEach(r => { if (r.labels) r.labels = r.labels.filter(x => x !== l); });
+        ui.ovLabels = (ui.ovLabels || []).filter(x => x !== l); ui.f.labels = (ui.f.labels || []).filter(x => x !== l); commit('Label verwijderd.');
       } }, '✕')));
   });
   m.append(h('div', { class: 'card' }, h('h2', {}, 'Rekeningen, labels en bonnen'),
@@ -4230,8 +4247,9 @@ function txTabData(t, st, body, acts, close) {
     h('div', { class: 'field' }, h('label', {}, 'Categorie'), fCat),
     h('div', { class: 'field' }, h('label', {}, ref ? 'Bedrag terugontvangen (€)' : 'Bedrag (€)'), fAmt),
     h('div', { class: 'field span2' }, h('label', {}, 'Omschrijving'), fDesc),
+    bankBox(t, fDesc),
     useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), fAcc) : null,
-    useLab() ? h('div', { class: 'field' }, h('label', {}, 'Labels (komma ertussen)'), fLab, h('datalist', { id: 'labelList' }, allLabels().map(l => h('option', { value: l })))) : null,
+    useLab() ? h('div', { class: 'field span2' }, h('label', {}, 'Labels (komma ertussen)'), fLab, h('datalist', { id: 'labelList' }, allLabels().map(l => h('option', { value: l }))), labelPicker(fLab)) : null,
     feat('payer') && type === 'Uitgave' && P.length === 2 ? h('div', { class: 'field span2' }, h('label', {}, 'Betaald door'), h('div', { class: 'row', style: 'gap:8px;align-items:center' }, fPay,
       h('span', { class: 'small muted' }, `deel ${P[0].name}`), fShare, h('span', { class: 'small muted' }, `% (${P[1].name} de rest)`))) : null,
     h('div', { class: 'field span2' }, h('label', {}, 'Notitie'), fNote)),
@@ -4892,6 +4910,120 @@ function documentsCard() {
     h('p', { class: 'small muted' }, 'Documenten worden net als bonnen in het databestand bewaard (foto\'s worden verkleind). Alleen pdf\'s en foto\'s.'));
   dropZone(card, add);
   return card;
+}
+
+
+/* ---------- labels: meerdere tegelijk kiezen ---------- */
+// klikbare labels onder een labelveld (komma-lijst); aan- en uitklikken
+function labelPicker(inp) {
+  const box = h('div', { class: 'labpick' });
+  const draw = () => { const cur = parseLabels(inp.value), all = [...new Set([...allLabels(), ...cur])];
+    box.replaceChildren(...all.slice(0, 60).map(l => h('button', { type: 'button', class: 'labchip' + (cur.includes(l) ? ' on' : ''), title: cur.includes(l) ? 'Weghalen' : 'Toevoegen',
+      onclick: () => { const c = parseLabels(inp.value); inp.value = (c.includes(l) ? c.filter(x => x !== l) : [...c, l]).join(', '); inp.dispatchEvent(new Event('input')); } }, (cur.includes(l) ? '✓ ' : '+ ') + l))); };
+  inp.addEventListener('input', draw); inp.addEventListener('change', draw); draw();
+  return box;
+}
+// filter op meerdere labels: "minstens één" of "allemaal"
+function labMatch(t, sel, mode) {
+  if (!sel || !sel.length) return true;
+  const L = t.labels || [], none = sel.includes('(geen)'), ls = sel.filter(x => x !== '(geen)');
+  return mode === 'all' ? (!none || !L.length) && ls.every(x => L.includes(x)) : (none && !L.length) || ls.some(x => L.includes(x));
+}
+function labelFilter(state, selKey, modeKey, onChange, key) {
+  if (!Array.isArray(state[selKey])) state[selKey] = [];
+  ui.mselOpen = ui.mselOpen || {};
+  const sel = state[selKey], sum = h('summary', {}), box = h('div', { class: 'mselbox' });
+  const d = h('details', { class: 'msel', open: !!ui.mselOpen[key], ontoggle: e => { ui.mselOpen[key] = e.target.open; } }, sum, box);
+  const draw = () => {
+    const mode = state[modeKey] === 'all' ? 'all' : 'any';
+    sum.textContent = sel.length ? sel.map(x => x === '(geen)' ? 'zonder label' : x).join(mode === 'all' ? ' + ' : ' of ') : 'Alle';
+    const opt = (v, lab) => h('label', {}, h('input', { type: 'checkbox', checked: sel.includes(v), onchange: e => { if (e.target.checked) { if (!sel.includes(v)) sel.push(v); } else sel.splice(sel.indexOf(v), 1); draw(); onChange(); } }), lab);
+    box.replaceChildren(opt('(geen)', h('i', {}, '(zonder label)')), ...allLabels().map(l => opt(l, l)),
+      h('div', { class: 'row', style: 'gap:6px;margin-top:6px;align-items:center' },
+        sel.length > 1 ? h('div', { class: 'seg sm' }, [['any', 'minstens één'], ['all', 'allemaal']].map(([k, l]) => h('button', { class: mode === k ? 'on' : '', title: k === 'all' ? 'Alleen transacties met al deze labels' : 'Transacties met een of meer van deze labels', onclick: () => { state[modeKey] = k; draw(); onChange(); } }, l))) : null,
+        sel.length ? h('button', { class: 'btn small ghost', onclick: () => { sel.length = 0; draw(); onChange(); } }, 'Wissen') : null));
+  };
+  draw();
+  return h('div', { class: 'field' }, h('label', {}, 'Labels'), d);
+}
+document.addEventListener('click', e => { document.querySelectorAll('details.msel[open]').forEach(d => { if (!d.contains(e.target)) { d.open = false; } }); });
+
+/* ---------- oorspronkelijke naam bij de bank ---------- */
+function bankBox(src, fDesc) {
+  if (!src.counterparty && !src.bankText) return null;
+  return h('div', { class: 'field span2' }, h('label', {}, 'Oorspronkelijk bij de bank'),
+    h('div', { class: 'bankorig' }, src.counterparty ? h('b', {}, src.counterparty) : null, src.bankText ? h('div', { class: 'small muted' }, src.bankText) : null,
+      fDesc && src.counterparty ? h('button', { class: 'btn small ghost', title: 'De naam van de bank als omschrijving gebruiken', onclick: () => { fDesc.value = src.counterparty; fDesc.dispatchEvent(new Event('input')); } }, 'Gebruik als omschrijving') : null));
+}
+
+/* ---------- bank-import: per regel meer gegevens ---------- */
+function inboxExtras(row) {
+  const out = [];
+  if (useLab() && (row.labels || []).length) out.push(...row.labels.map(l => h('span', { class: 'chip', style: 'margin-right:4px' }, l)));
+  if (row.note) out.push(h('span', { class: 'txi', title: row.note }, '🗒'));
+  if (useRec() && (row.attachments || []).length) out.push(h('span', { class: 'txi', title: 'Bon(nen) klaargezet' }, '📎' + (row.attachments.length > 1 ? row.attachments.length : '')));
+  if (feat('payer') && row.paidBy) out.push(h('span', { class: 'txi chip', title: 'Betaald door ' + personName(row.paidBy) }, personName(row.paidBy).slice(0, 1).toUpperCase()));
+  return out.length ? h('div', { style: 'margin-top:3px' }, out) : null;
+}
+function openInboxDialog(row) {
+  const d = winEl('inw'), P = persons();
+  const draw = () => {
+    if (!db.inbox.includes(row)) { d.close(); return; }
+    d.querySelector('h3').textContent = `${fmtDate(row.date)} · ${row.counterparty || row.description} · ${row.type === 'Inkomst' ? '+ ' : '− '}${eur(row.amount)}`;
+    const fDate = h('input', { type: 'date', value: row.date }), fCat = catSelect(row.type, row.category);
+    const fDesc = h('input', { type: 'text', value: row.description, style: 'width:100%' });
+    const fAmt = h('input', { type: 'text', inputmode: 'decimal', class: 'amt-in', value: row.amount.toFixed(2).replace('.', ',') });
+    const fAcc = accSelect(row.rekening || ''), fLab = h('input', { type: 'text', value: (row.labels || []).join(', '), style: 'width:100%', placeholder: 'komma ertussen, of klik hieronder' });
+    const fNote = h('textarea', { rows: 2, style: 'width:100%' }); fNote.value = row.note || '';
+    const payAuto = (db.settings.payer.accounts || {})[row.rekening];
+    const fPay = h('select', {}, h('option', { value: 'auto' }, payAuto ? `Via rekening (${personName(payAuto)})` : 'Gezamenlijk / niet verrekenen'), payAuto ? h('option', { value: '' }, 'Gezamenlijk / niet verrekenen') : null, P.map(p => h('option', { value: p.id }, p.name)));
+    fPay.value = row.paidBy === undefined ? 'auto' : row.paidBy;
+    const fShare = h('input', { type: 'number', min: 0, max: 100, step: 5, style: 'width:70px', value: row.share != null ? row.share : db.settings.payer.share });
+    const atts = (row.attachments || []).map(id => db.attachments[id]).filter(Boolean);
+    const apply = () => {
+      const amt = parseAmount(fAmt.value); if (amt == null) { toast('Vul een geldig bedrag in.'); return false; }
+      if (!fDate.value) { toast('Vul een datum in.'); return false; }
+      if (fCat.value !== row.category) { row.category = fCat.value; row.catSrc = 'handmatig'; }
+      const ds = fDesc.value.trim() || row.counterparty; if (ds !== row.description) { row.description = ds; row.descSrc = 'handmatig'; }
+      row.date = fDate.value; row.amount = amt;
+      if (useAcc()) row.rekening = fAcc.value;
+      if (useLab()) { const ls = parseLabels(fLab.value); if (ls.length) row.labels = ls; else delete row.labels; }
+      const n = fNote.value.trim(); if (n) row.note = n; else delete row.note;
+      if (feat('payer') && row.type === 'Uitgave') { if (fPay.value === 'auto') delete row.paidBy; else row.paidBy = fPay.value; const s = Math.max(0, Math.min(100, +fShare.value)); if (s === +db.settings.payer.share) delete row.share; else row.share = s; }
+      return true;
+    };
+    d.querySelector('.winbody').replaceChildren(h('div', { class: 'grid2' },
+      bankBox(row, fDesc),
+      h('div', { class: 'field' }, h('label', {}, 'Datum'), fDate),
+      h('div', { class: 'field' }, h('label', {}, 'Bedrag (€)'), fAmt),
+      h('div', { class: 'field' }, h('label', {}, 'Categorie'), fCat),
+      useAcc() ? h('div', { class: 'field' }, h('label', {}, 'Rekening'), fAcc) : h('div'),
+      h('div', { class: 'field span2' }, h('label', {}, 'Omschrijving'), fDesc),
+      useLab() ? h('div', { class: 'field span2' }, h('label', {}, 'Labels'), fLab, labelPicker(fLab)) : null,
+      feat('payer') && row.type === 'Uitgave' && P.length === 2 ? h('div', { class: 'field span2' }, h('label', {}, 'Betaald door'), h('div', { class: 'row', style: 'gap:8px;align-items:center' }, fPay,
+        h('span', { class: 'small muted' }, `deel ${P[0].name}`), fShare, h('span', { class: 'small muted' }, `% (${P[1].name} de rest)`))) : null,
+      h('div', { class: 'field span2' }, h('label', {}, 'Notitie'), fNote),
+      useRec() ? h('div', { class: 'field span2' }, h('label', {}, 'Bonnen'), h('div', { class: 'row', style: 'gap:6px;align-items:center' },
+        atts.map(a => h('span', { class: 'chip bonchip' }, '📎 ' + shortName(a.name), h('button', { class: 'chipx', title: 'Weghalen', onclick: () => { if (!apply()) return; row.attachments = row.attachments.filter(x => x !== a.id); cleanupAtts(); commit(); draw(); } }, '✕'))),
+        h('button', { class: 'btn small', onclick: async () => { if (!apply()) return; const nw = await makeAtts(await pickFiles()); if (!nw.length) return; nw.forEach(a => { db.attachments[a.id] = a; }); row.attachments = [...(row.attachments || []), ...nw.map(a => a.id)]; commit(); draw(); } }, '📎 Bon toevoegen'),
+        h('span', { class: 'small muted' }, 'of sleep hem op dit venster'))) : null),
+      h('p', { class: 'small muted', style: 'margin:8px 0 0' }, 'Alles wat je hier invult, gaat mee als je de regel verwerkt.'));
+    d._apply = apply;
+    d.querySelector('.acts').replaceChildren(
+      h('button', { class: 'btn danger', onclick: () => { d.close(); rejectInbox([row]); } }, 'Afwijzen'), h('span', { style: 'flex:1' }),
+      h('button', { class: 'btn', onclick: () => d.close() }, 'Annuleren'),
+      h('button', { class: 'btn', onclick: () => { if (!apply()) return; d.close(); commit(`Bankregel aangevuld: ${row.description}.`); } }, 'Opslaan'),
+      h('button', { class: 'btn primary', onclick: () => { if (!apply()) return; if (!row.category) return toast('Kies eerst een categorie.'); d.close(); processInbox([row]); } }, 'Opslaan en verwerken'));
+  };
+  if (!d._idrop) { d._idrop = true; dropZone(d, async files => { const r = d._row; if (!r || !useRec() || !db.inbox.includes(r)) return; if (d._apply && !d._apply()) return; const nw = await makeAtts(files); if (!nw.length) return; nw.forEach(a => { db.attachments[a.id] = a; }); r.attachments = [...(r.attachments || []), ...nw.map(a => a.id)]; commit(); if (d._redraw) d._redraw(); }); }
+  d._row = row; d._redraw = draw; draw(); if (!d.open) d.showModal();
+}
+async function bulkLabelsInbox(rows) {
+  const inp = h('input', { type: 'text', style: 'width:100%' }), rm = h('input', { type: 'checkbox' });
+  if (!(await ask(`Labels van ${rows.length} bankregels`, h('div', {}, h('p', {}, 'Label(s), met komma ertussen, of klik ze aan:'), inp, labelPicker(inp), h('p', {}, h('label', {}, rm, ' Deze labels juist verwijderen'))), 'Toepassen'))) return;
+  const ls = parseLabels(inp.value); if (!ls.length) return;
+  rows.forEach(r => { const cur = r.labels || []; const nw = rm.checked ? cur.filter(x => !ls.includes(x)) : [...new Set([...cur, ...ls])]; if (nw.length) r.labels = nw; else delete r.labels; });
+  commit(rm.checked ? 'Labels verwijderd bij de selectie.' : `Labels toegevoegd aan ${rows.length} bankregels.`);
 }
 
 /* ---------- afdrukken / pdf ---------- */
